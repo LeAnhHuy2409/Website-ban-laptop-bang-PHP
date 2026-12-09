@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 420" width="600" height="420">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ecfeff"/>
+      <stop offset="100%" stop-color="#cffafe"/>
+    </linearGradient>
+    <linearGradient id="scr" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#0891b2"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="420" rx="18" fill="url(#bg)"/>
+  <circle cx="520" cy="70" r="95" fill="#0891b2" opacity="0.14"/>
+  <circle cx="80" cy="350" r="80" fill="#0891b2" opacity="0.10"/>
+  <!-- Laptop lid -->
+  <rect x="115" y="48" width="370" height="226" rx="14" fill="#1e293b" stroke="#475569" stroke-width="4"/>
+  <!-- Screen -->
+  <rect x="129" y="62" width="342" height="198" rx="6" fill="url(#scr)"/>
+  <circle cx="300" cy="55" r="2.5" fill="#94a3b8"/>
+  <!-- Screen graphic -->
+  <text x="300" y="135" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle" opacity="0.95">HP VICTUS</text>
+  <text x="300" y="168" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="middle">Victus 16</text>
+  <rect x="200" y="190" width="200" height="28" rx="14" fill="#ffffff" opacity="0.16"/>
+  <text x="300" y="209" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#ffffff" text-anchor="middle">Ryzen 7 | RTX 4050 | 144Hz</text>
+  <!-- Laptop base -->
+  <path d="M75 278 L525 278 L552 308 Q556 314 546 314 L54 314 Q44 314 48 308 Z" fill="#cbd5e1" stroke="#94a3b8" stroke-width="2"/>
+  <rect x="255" y="284" width="90" height="18" rx="4" fill="#94a3b8" opacity="0.6"/>
+  <rect x="54" y="314" width="492" height="6" rx="3" fill="#64748b"/>
+  <!-- Footer badge -->
+  <rect x="150" y="348" width="300" height="36" rx="18" fill="#0f172a" opacity="0.85"/>
+  <text x="300" y="371" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ffffff" text-anchor="middle">HP VICTUS Victus 16</text>
+</svg>
