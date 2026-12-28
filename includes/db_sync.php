@@ -158,7 +158,35 @@ if (!function_exists('db_sync_read_saved_hash')) {
             }
         }
 
-        return [hash('sha256', implode("\n", $parts)), $createTables, $createViews];
+        $createTriggers = [];
+        $safeDb = str_replace('`', '``', $dbName);
+        $trgRes = @mysqli_query($conn, "SHOW TRIGGERS FROM `{$safeDb}`");
+        if ($trgRes) {
+            $trgNames = [];
+            while ($row = mysqli_fetch_assoc($trgRes)) {
+                if (!empty($row['Trigger'])) {
+                    $trgNames[] = $row['Trigger'];
+                }
+            }
+            mysqli_free_result($trgRes);
+            sort($trgNames, SORT_STRING);
+            foreach ($trgNames as $trg) {
+                $safeTrg = str_replace('`', '``', $trg);
+                $ctRes = @mysqli_query($conn, "SHOW CREATE TRIGGER `{$safeTrg}`");
+                if ($ctRes) {
+                    $ctRow = mysqli_fetch_assoc($ctRes);
+                    mysqli_free_result($ctRes);
+                    $ddl = (string)($ctRow['SQL Original Statement'] ?? '');
+                    if ($ddl !== '') {
+                        $ddl = preg_replace('/^CREATE\s+DEFINER=[^\s]+\s+TRIGGER\b/i', 'CREATE TRIGGER', $ddl);
+                        $createTriggers[$trg] = $ddl;
+                        $parts[] = 'TRG:' . $trg . '=' . $ddl;
+                    }
+                }
+            }
+        }
+
+        return [hash('sha256', implode("\n", $parts)), $createTables, $createViews, $createTriggers];
     }
 
     function db_sync_is_numeric_field($field)
@@ -177,7 +205,7 @@ if (!function_exists('db_sync_read_saved_hash')) {
         return in_array($field->type, $numericTypes, true);
     }
 
-    function db_sync_build_sql($conn, $dbName, $sortedTables, $views, $createTables, $createViews, $hash)
+    function db_sync_build_sql($conn, $dbName, $sortedTables, $views, $createTables, $createViews, $hash, $createTriggers = [])
     {
         $safeDb = str_replace('`', '``', $dbName);
         $now = date('Y-m-d H:i:s');
@@ -273,6 +301,22 @@ if (!function_exists('db_sync_read_saved_hash')) {
             $out[] = '';
         }
 
+        foreach ($createTriggers as $trgName => $trgDdl) {
+            $safeTrg = str_replace('`', '``', $trgName);
+            $out[] = '-- --------------------------------------------------------';
+            $out[] = "-- Trigger `{$safeTrg}`";
+            $out[] = '-- --------------------------------------------------------';
+            $out[] = "DROP TRIGGER IF EXISTS `{$safeTrg}`;";
+            if (strpos($trgDdl, ';') !== false) {
+                $out[] = 'DELIMITER $$';
+                $out[] = $trgDdl . '$$';
+                $out[] = 'DELIMITER ;';
+            } else {
+                $out[] = $trgDdl . ';';
+            }
+            $out[] = '';
+        }
+
         $out[] = 'SET FOREIGN_KEY_CHECKS = 1;';
         $out[] = 'COMMIT;';
         $out[] = '';
@@ -297,7 +341,7 @@ if (!function_exists('db_sync_read_saved_hash')) {
             return false;
         }
         $sortedTables = db_sync_sort_tables($conn, $dbName, $tables);
-        [$currentHash, $createTables, $createViews] = db_sync_compute_signature($conn, $dbName, $sortedTables, $views);
+        [$currentHash, $createTables, $createViews, $createTriggers] = db_sync_compute_signature($conn, $dbName, $sortedTables, $views);
         if ($currentHash === null) {
             return false;
         }
@@ -325,7 +369,7 @@ if (!function_exists('db_sync_read_saved_hash')) {
                 }
             }
 
-            $sqlContent = db_sync_build_sql($conn, $dbName, $sortedTables, $views, $createTables, $createViews, $currentHash);
+            $sqlContent = db_sync_build_sql($conn, $dbName, $sortedTables, $views, $createTables, $createViews, $currentHash, $createTriggers);
             $tmpPath = $sqlPath . '.tmp';
             if (@file_put_contents($tmpPath, $sqlContent) !== false) {
                 if (!@rename($tmpPath, $sqlPath)) {

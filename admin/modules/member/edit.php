@@ -2,18 +2,18 @@
 if (!require_permission($conn, 'member')) return;
 
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
-$stmt = mysqli_prepare($conn, "SELECT * FROM tbl_user WHERE id = ?");
+$stmt = mysqli_prepare($conn, "SELECT * FROM tbl_admin WHERE id = ?");
 mysqli_stmt_bind_param($stmt, 'i', $id);
 mysqli_stmt_execute($stmt);
 $user = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
 mysqli_stmt_close($stmt);
 
 if (!$user) {
-    echo '<div class="alert alert-danger">Không tìm thấy tài khoản.</div>';
+    echo '<div class="admin-card"><div class="alert alert-danger">Không tìm thấy tài khoản.</div><a href="index.php?mod=member&act=list" class="btn btn-secondary">Quay lại</a></div>';
     return;
 }
 
-$groupsRes = mysqli_query($conn, "SELECT * FROM tbl_group_user ORDER BY id ASC");
+$groupsRes = mysqli_query($conn, "SELECT * FROM tbl_group_admin ORDER BY id ASC");
 $errors = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -23,24 +23,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $status = isset($_POST['status']) ? (int)$_POST['status'] : 1;
     $newPass = $_POST['password'] ?? '';
 
+    if ($id === (int)$_SESSION['admin_id'] && $status !== 1) {
+        $errors[] = 'Không thể tự khóa tài khoản đang đăng nhập.';
+    }
     if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
         $errors[] = 'Email không hợp lệ.';
     }
     if ($newPass !== '' && strlen($newPass) < 6) {
         $errors[] = 'Mật khẩu mới phải từ 6 ký tự trở lên.';
     }
+    if (empty($errors)) {
+        $chkE = mysqli_prepare($conn, "SELECT id FROM tbl_admin WHERE LOWER(TRIM(email)) = LOWER(?) AND id != ? LIMIT 1");
+        mysqli_stmt_bind_param($chkE, 'si', $email, $id);
+        mysqli_stmt_execute($chkE);
+        $eExists = mysqli_fetch_assoc(mysqli_stmt_get_result($chkE));
+        mysqli_stmt_close($chkE);
+        if ($eExists) {
+            $errors[] = 'Email này đã được sử dụng cho tài khoản khác.';
+        }
+    }
 
     if (empty($errors)) {
         if ($newPass !== '') {
             $hash = hash_password($newPass);
-            $uStmt = mysqli_prepare($conn, "UPDATE tbl_user SET fullname = ?, email = ?, id_group_user = ?, status = ?, password = ? WHERE id = ?");
+            $uStmt = mysqli_prepare($conn, "UPDATE tbl_admin SET fullname = ?, email = ?, id_group_user = ?, status = ?, password = ? WHERE id = ?");
             mysqli_stmt_bind_param($uStmt, 'ssiisi', $fullname, $email, $groupId, $status, $hash, $id);
         } else {
-            $uStmt = mysqli_prepare($conn, "UPDATE tbl_user SET fullname = ?, email = ?, id_group_user = ?, status = ? WHERE id = ?");
+            $uStmt = mysqli_prepare($conn, "UPDATE tbl_admin SET fullname = ?, email = ?, id_group_user = ?, status = ? WHERE id = ?");
             mysqli_stmt_bind_param($uStmt, 'ssiii', $fullname, $email, $groupId, $status, $id);
         }
         if (mysqli_stmt_execute($uStmt)) {
             mysqli_stmt_close($uStmt);
+            if ($id === (int)$_SESSION['admin_id']) {
+                $_SESSION['admin_name'] = $fullname !== '' ? $fullname : $user['username'];
+                $_SESSION['admin_group'] = $groupId;
+            }
             set_flash('success', 'Đã cập nhật thông tin tài khoản.');
             header('Location: index.php?mod=member&act=list');
             exit;
@@ -48,9 +65,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         mysqli_stmt_close($uStmt);
         $errors[] = 'Không thể cập nhật thông tin tài khoản.';
     }
+    $user['fullname'] = $fullname;
+    $user['email'] = $email;
+    $user['id_group_user'] = $groupId;
+    $user['status'] = $status;
 }
 ?>
-<div class="admin-card">
+<div class="admin-card" style="max-width:720px;">
     <div class="admin-card-header">
         <h2>Sửa tài khoản: <?php echo e($user['username']); ?></h2>
         <a href="index.php?mod=member&act=list" class="btn btn-secondary btn-sm">&larr; Quay lại</a>
@@ -64,7 +85,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
             <div class="form-group">
                 <label>Mật khẩu mới (bỏ trống nếu không đổi)</label>
-                <input type="password" name="password" class="form-control" />
+                <?php echo render_password_input('password', 'Để trống nếu giữ nguyên', false); ?>
             </div>
             <div class="form-group">
                 <label>Họ và tên</label>
@@ -78,7 +99,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <label>Nhóm quyền</label>
                 <select name="id_group_user" class="form-control">
                     <?php while ($g = mysqli_fetch_assoc($groupsRes)): ?>
-                        <option value="<?php echo (int)$g['id']; ?>" <?php echo (int)$user['id_group_user'] === (int)$g['id'] ? 'selected' : ''; ?>><?php echo e($g['name']); ?></option>
+                        <option value="<?php echo (int)$g['id']; ?>" <?php echo (int)$user['id_group_user'] === (int)$g['id'] ? 'selected' : ''; ?>>
+                            <?php echo e($g['name']); ?> (<?php echo e($g['permissions']); ?>)
+                        </option>
                     <?php endwhile; ?>
                 </select>
             </div>

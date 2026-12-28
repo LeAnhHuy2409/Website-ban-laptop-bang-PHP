@@ -122,6 +122,151 @@ function ensure_customer_columns($conn)
     }
 }
 
+function get_default_store_contact_info()
+{
+    return [
+        'title' => 'Thông tin Showroom LaptopStore',
+        'address' => 'Số 298 Cầu Diễn, Bắc Từ Liêm, Hà Nội',
+        'sales_hotline' => '1900 6868',
+        'support_hotline' => '0912 184 155',
+        'email' => 'support@laptopstore.vn',
+        'working_hours' => '08:00 - 21:30 (Tất cả các ngày trong tuần)',
+    ];
+}
+
+function ensure_contact_info_table($conn)
+{
+    static $checked = false;
+    if ($checked) {
+        return;
+    }
+    $checked = true;
+
+    $ddl = "CREATE TABLE IF NOT EXISTS `tbl_contact_info` (
+        `id` int(11) NOT NULL AUTO_INCREMENT,
+        `title` varchar(255) NOT NULL DEFAULT 'Thông tin Showroom LaptopStore',
+        `address` varchar(255) NOT NULL DEFAULT '',
+        `sales_hotline` varchar(100) NOT NULL DEFAULT '',
+        `support_hotline` varchar(100) NOT NULL DEFAULT '',
+        `email` varchar(150) NOT NULL DEFAULT '',
+        `working_hours` varchar(255) NOT NULL DEFAULT '',
+        `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+        PRIMARY KEY (`id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+
+    if (!@mysqli_query($conn, $ddl)) {
+        return;
+    }
+
+    $cntRes = @mysqli_query($conn, "SELECT COUNT(*) AS cnt FROM tbl_contact_info");
+    $cntRow = $cntRes ? mysqli_fetch_assoc($cntRes) : null;
+    if ($cntRes) {
+        mysqli_free_result($cntRes);
+    }
+
+    if ((int)($cntRow['cnt'] ?? 0) === 0) {
+        $def = get_default_store_contact_info();
+        $ins = @mysqli_prepare(
+            $conn,
+            "INSERT INTO tbl_contact_info (title, address, sales_hotline, support_hotline, email, working_hours, updated_at) VALUES (?, ?, ?, ?, ?, ?, NOW())"
+        );
+        if ($ins) {
+            mysqli_stmt_bind_param(
+                $ins,
+                'ssssss',
+                $def['title'],
+                $def['address'],
+                $def['sales_hotline'],
+                $def['support_hotline'],
+                $def['email'],
+                $def['working_hours']
+            );
+            @mysqli_stmt_execute($ins);
+            mysqli_stmt_close($ins);
+        }
+    }
+}
+
+function get_store_contact_info($conn, $refresh = false)
+{
+    static $cached = null;
+    if ($cached !== null && !$refresh) {
+        return $cached;
+    }
+
+    $row = null;
+    $res = @mysqli_query($conn, "SELECT * FROM tbl_contact_info ORDER BY id ASC LIMIT 1");
+    if ($res) {
+        $row = mysqli_fetch_assoc($res);
+        mysqli_free_result($res);
+    }
+
+    if (!$row) {
+        ensure_contact_info_table($conn);
+        $res2 = @mysqli_query($conn, "SELECT * FROM tbl_contact_info ORDER BY id ASC LIMIT 1");
+        if ($res2) {
+            $row = mysqli_fetch_assoc($res2);
+            mysqli_free_result($res2);
+        }
+    }
+
+    $defaults = get_default_store_contact_info();
+    $cached = $row ? array_merge($defaults, $row) : $defaults;
+    return $cached;
+}
+
+function ensure_news_group_nullable_fk($conn)
+{
+    static $checked = false;
+    if ($checked) {
+        return;
+    }
+    $checked = true;
+
+    $colRes = @mysqli_query($conn, "SHOW COLUMNS FROM `tbl_news` LIKE 'id_group'");
+    $colRow = $colRes ? mysqli_fetch_assoc($colRes) : null;
+    if ($colRes) {
+        mysqli_free_result($colRes);
+    }
+    if (!$colRow) {
+        return;
+    }
+
+    $isNullable = strtoupper((string)($colRow['Null'] ?? 'NO')) === 'YES';
+
+    $dbName = defined('DB_NAME') ? DB_NAME : 'database';
+    $deleteRule = '';
+    $fkStmt = @mysqli_prepare(
+        $conn,
+        "SELECT DELETE_RULE FROM information_schema.REFERENTIAL_CONSTRAINTS
+         WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = 'tbl_news' AND CONSTRAINT_NAME = 'fk_news_group' LIMIT 1"
+    );
+    if ($fkStmt) {
+        mysqli_stmt_bind_param($fkStmt, 's', $dbName);
+        if (@mysqli_stmt_execute($fkStmt)) {
+            $fkRes = mysqli_stmt_get_result($fkStmt);
+            $fkRow = $fkRes ? mysqli_fetch_assoc($fkRes) : null;
+            $deleteRule = strtoupper((string)($fkRow['DELETE_RULE'] ?? ''));
+        }
+        mysqli_stmt_close($fkStmt);
+    }
+
+    if ($isNullable && $deleteRule === 'SET NULL') {
+        return;
+    }
+
+    if ($deleteRule !== '') {
+        @mysqli_query($conn, "ALTER TABLE `tbl_news` DROP FOREIGN KEY `fk_news_group`");
+    }
+    if (!$isNullable) {
+        @mysqli_query($conn, "ALTER TABLE `tbl_news` MODIFY COLUMN `id_group` int(11) DEFAULT NULL");
+    }
+    @mysqli_query(
+        $conn,
+        "ALTER TABLE `tbl_news` ADD CONSTRAINT `fk_news_group` FOREIGN KEY (`id_group`) REFERENCES `tbl_group_news` (`id`) ON DELETE SET NULL ON UPDATE CASCADE"
+    );
+}
+
 function start_unified_session()
 {
     foreach (['LAPTOPSTORE_USER', 'LAPTOPSTORE_USER_S2', 'LAPTOPSTORE_ADMIN', 'LAPTOPSTORE_ADMIN_S2'] as $oldCookie) {
@@ -154,7 +299,8 @@ function clear_admin_auth()
         $_SESSION['admin_user'],
         $_SESSION['admin_name'],
         $_SESSION['admin_group'],
-        $_SESSION['admin_group_name']
+        $_SESSION['admin_group_name'],
+        $_SESSION['admin_portal_visited']
     );
     if (session_status() === PHP_SESSION_ACTIVE) {
         session_regenerate_id(true);
@@ -185,7 +331,7 @@ function sync_admin_to_customer($conn, $sysUser, $plainPass = '')
 
     $cChk = mysqli_prepare(
         $conn,
-        "SELECT id, email, fullname FROM tbl_customer WHERE LOWER(TRIM(username)) = LOWER(?) OR LOWER(TRIM(email)) = LOWER(?) ORDER BY (LOWER(TRIM(username)) = LOWER(?)) DESC, id ASC LIMIT 1"
+        "SELECT id, email, fullname, password FROM tbl_customer WHERE LOWER(TRIM(username)) = LOWER(?) OR LOWER(TRIM(email)) = LOWER(?) ORDER BY (LOWER(TRIM(username)) = LOWER(?)) DESC, id ASC LIMIT 1"
     );
     mysqli_stmt_bind_param($cChk, 'sss', $syncUsername, $syncEmail, $syncUsername);
     mysqli_stmt_execute($cChk);
@@ -196,6 +342,17 @@ function sync_admin_to_customer($conn, $sysUser, $plainPass = '')
         $customerId = (int)$custRow['id'];
         $custEmail = $custRow['email'];
         $custName = $custRow['fullname'] ?: $syncFullname;
+        if (password_needs_rehash((string)($custRow['password'] ?? ''), PASSWORD_DEFAULT)) {
+            $newCustHash = $plainPass !== '' ? hash_password($plainPass) : (string)$sysUser['password'];
+            if ($newCustHash !== '' && !password_needs_rehash($newCustHash, PASSWORD_DEFAULT)) {
+                $upCust = mysqli_prepare($conn, "UPDATE tbl_customer SET password = ? WHERE id = ?");
+                if ($upCust) {
+                    mysqli_stmt_bind_param($upCust, 'si', $newCustHash, $customerId);
+                    mysqli_stmt_execute($upCust);
+                    mysqli_stmt_close($upCust);
+                }
+            }
+        }
     } else {
         $hash = $plainPass !== '' ? hash_password($plainPass) : $sysUser['password'];
         $emptyStr = '';
@@ -216,6 +373,48 @@ function sync_admin_to_customer($conn, $sysUser, $plainPass = '')
     $_SESSION['customer_name'] = $custName;
 }
 
+function is_admin_session_active($conn = null)
+{
+    if (
+        empty($_SESSION['ok']) ||
+        (int)$_SESSION['ok'] !== 1 ||
+        empty($_SESSION['admin_id']) ||
+        empty($_SESSION['admin_user'])
+    ) {
+        return false;
+    }
+
+    if (!$conn) {
+        return true;
+    }
+
+    static $statusCache = [];
+    $adminId = (int)$_SESSION['admin_id'];
+    if ($adminId <= 0) {
+        return false;
+    }
+
+    if (!array_key_exists($adminId, $statusCache)) {
+        $statusCache[$adminId] = false;
+        $stmt = mysqli_prepare($conn, "SELECT status FROM tbl_admin WHERE id = ? LIMIT 1");
+        if ($stmt) {
+            mysqli_stmt_bind_param($stmt, 'i', $adminId);
+            mysqli_stmt_execute($stmt);
+            $res = mysqli_stmt_get_result($stmt);
+            $row = $res ? mysqli_fetch_assoc($res) : null;
+            mysqli_stmt_close($stmt);
+            $statusCache[$adminId] = ($row && (int)$row['status'] === 1);
+        }
+    }
+
+    return $statusCache[$adminId];
+}
+
+function can_show_admin_switch($conn = null)
+{
+    return !empty($_SESSION['admin_portal_visited']) && is_admin_session_active($conn);
+}
+
 function chk_login()
 {
     if (
@@ -229,6 +428,21 @@ function chk_login()
     }
 }
 
+function get_all_permission_modules()
+{
+    return [
+        'product'  => 'Quản lý Laptop',
+        'category' => 'Quản lý Danh mục',
+        'cart'     => 'Quản lý Đơn hàng',
+        'customer' => 'Quản lý Khách hàng',
+        'news'     => 'Quản lý Tin tức',
+        'slides'   => 'Quản lý Slide banner',
+        'about'    => 'Quản lý Giới thiệu',
+        'contact'  => 'Quản lý Liên hệ',
+        'member'   => 'Quản lý Tài khoản & Phân quyền',
+    ];
+}
+
 function has_permission($conn, $moduleName)
 {
     if (
@@ -238,29 +452,41 @@ function has_permission($conn, $moduleName)
     ) {
         return false;
     }
-    $groupId = isset($_SESSION['admin_group']) ? (int)$_SESSION['admin_group'] : 0;
-    if ($groupId === 1) {
-        return true;
-    }
-    static $groupPermsCache = [];
-    if (!array_key_exists($groupId, $groupPermsCache)) {
-        $groupPermsCache[$groupId] = [];
+    $adminId = (int)$_SESSION['admin_id'];
+    static $userAuthCache = [];
+    if (!array_key_exists($adminId, $userAuthCache)) {
+        $userAuthCache[$adminId] = ['active' => false, 'group_id' => 0, 'perms' => []];
         $stmt = mysqli_prepare(
             $conn,
-            "SELECT permissions FROM tbl_group_user WHERE id = ? LIMIT 1"
+            "SELECT u.status, u.id_group_user, g.name AS group_name, g.permissions
+             FROM tbl_admin u
+             LEFT JOIN tbl_group_admin g ON u.id_group_user = g.id
+             WHERE u.id = ? LIMIT 1"
         );
         if ($stmt) {
-            mysqli_stmt_bind_param($stmt, 'i', $groupId);
+            mysqli_stmt_bind_param($stmt, 'i', $adminId);
             mysqli_stmt_execute($stmt);
             $res = mysqli_stmt_get_result($stmt);
             $row = $res ? mysqli_fetch_assoc($res) : null;
             mysqli_stmt_close($stmt);
-            if ($row && !empty($row['permissions'])) {
-                $groupPermsCache[$groupId] = array_filter(array_map('trim', explode(',', $row['permissions'])));
+            if ($row && (int)$row['status'] === 1) {
+                $gid = (int)$row['id_group_user'];
+                $_SESSION['admin_group'] = $gid;
+                if (!empty($row['group_name'])) {
+                    $_SESSION['admin_group_name'] = $row['group_name'];
+                }
+                $perms = $gid === 1
+                    ? ['*']
+                    : array_filter(array_map('trim', explode(',', (string)($row['permissions'] ?? ''))));
+                $userAuthCache[$adminId] = ['active' => true, 'group_id' => $gid, 'perms' => $perms];
             }
         }
     }
-    $perms = $groupPermsCache[$groupId];
+    $info = $userAuthCache[$adminId];
+    if (!$info['active']) {
+        return false;
+    }
+    $perms = $info['perms'];
     return in_array('*', $perms, true) || in_array($moduleName, $perms, true);
 }
 
@@ -332,16 +558,325 @@ function order_status_info($status)
     return $map[$s] ?? ['Không xác định', 'badge-secondary'];
 }
 
-function get_cart_count()
+function ensure_cart_table($conn)
 {
-    if (empty($_SESSION['cart']) || !is_array($_SESSION['cart'])) {
+    static $checked = false;
+    if ($checked || !($conn instanceof mysqli)) {
+        return;
+    }
+    $checked = true;
+
+    $chk = @mysqli_query($conn, "SHOW TABLES LIKE 'tbl_cart'");
+    $exists = ($chk && mysqli_num_rows($chk) > 0);
+    if ($chk) {
+        mysqli_free_result($chk);
+    }
+    if ($exists) {
+        return;
+    }
+
+    $ddl = "CREATE TABLE IF NOT EXISTS `tbl_cart` (
+        `id` int(11) NOT NULL AUTO_INCREMENT,
+        `id_customer` int(11) NOT NULL,
+        `id_product` int(11) NOT NULL,
+        `quantity` int(11) unsigned NOT NULL DEFAULT 1,
+        `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+        PRIMARY KEY (`id`),
+        UNIQUE KEY `uq_cart_customer_product` (`id_customer`, `id_product`),
+        KEY `idx_cart_customer` (`id_customer`),
+        KEY `idx_cart_product` (`id_product`),
+        CONSTRAINT `fk_cart_customer` FOREIGN KEY (`id_customer`) REFERENCES `tbl_customer` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+        CONSTRAINT `fk_cart_product` FOREIGN KEY (`id_product`) REFERENCES `tbl_product` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+
+    @mysqli_query($conn, $ddl);
+}
+
+function get_logged_in_customer_id($conn = null)
+{
+    $cid = isset($_SESSION['customer_id']) ? (int)$_SESSION['customer_id'] : 0;
+    if ($cid <= 0) {
         return 0;
     }
-    $count = 0;
-    foreach ($_SESSION['cart'] as $qty) {
-        $count += max(0, (int)$qty);
+    if (!($conn instanceof mysqli)) {
+        return $cid;
     }
-    return $count;
+
+    static $validCache = [];
+    if (!array_key_exists($cid, $validCache)) {
+        $validCache[$cid] = false;
+        $stmt = mysqli_prepare($conn, "SELECT active FROM tbl_customer WHERE id = ? LIMIT 1");
+        if ($stmt) {
+            mysqli_stmt_bind_param($stmt, 'i', $cid);
+            mysqli_stmt_execute($stmt);
+            $res = mysqli_stmt_get_result($stmt);
+            $row = $res ? mysqli_fetch_assoc($res) : null;
+            mysqli_stmt_close($stmt);
+            if ($row && ((int)$row['active'] === 1 || is_admin_session_active($conn))) {
+                $validCache[$cid] = true;
+            }
+        }
+    }
+
+    if (!$validCache[$cid]) {
+        unset($_SESSION['customer_id'], $_SESSION['customer_email'], $_SESSION['customer_name'], $_SESSION['cart']);
+        return 0;
+    }
+
+    return $cid;
+}
+
+function get_cart_count($conn = null)
+{
+    $conn = $conn ?: ($GLOBALS['conn'] ?? null);
+    $cid = get_logged_in_customer_id($conn);
+    if ($cid <= 0 || !($conn instanceof mysqli)) {
+        return 0;
+    }
+
+    ensure_cart_table($conn);
+    $stmt = mysqli_prepare(
+        $conn,
+        "SELECT COALESCE(SUM(LEAST(c.quantity, p.stock)), 0) AS total_qty
+         FROM tbl_cart c
+         INNER JOIN tbl_product p ON p.id = c.id_product
+         WHERE c.id_customer = ? AND p.stock > 0 AND c.quantity > 0"
+    );
+    if (!$stmt) {
+        return 0;
+    }
+    mysqli_stmt_bind_param($stmt, 'i', $cid);
+    mysqli_stmt_execute($stmt);
+    $res = mysqli_stmt_get_result($stmt);
+    $row = $res ? mysqli_fetch_assoc($res) : null;
+    mysqli_stmt_close($stmt);
+    return (int)($row['total_qty'] ?? 0);
+}
+
+function get_customer_cart_items($conn, $customerId)
+{
+    $customerId = (int)$customerId;
+    if ($customerId <= 0 || !($conn instanceof mysqli)) {
+        return ['items' => [], 'grandTotal' => 0.0, 'totalCount' => 0];
+    }
+
+    ensure_cart_table($conn);
+    $stmt = mysqli_prepare(
+        $conn,
+        "SELECT p.id, p.name, p.price, p.photo, p.stock, c.quantity
+         FROM tbl_cart c
+         INNER JOIN tbl_product p ON p.id = c.id_product
+         WHERE c.id_customer = ?
+         ORDER BY c.id ASC"
+    );
+    if (!$stmt) {
+        return ['items' => [], 'grandTotal' => 0.0, 'totalCount' => 0];
+    }
+
+    mysqli_stmt_bind_param($stmt, 'i', $customerId);
+    mysqli_stmt_execute($stmt);
+    $res = mysqli_stmt_get_result($stmt);
+
+    $items = [];
+    $grandTotal = 0.0;
+    $totalCount = 0;
+    $delStmt = mysqli_prepare($conn, "DELETE FROM tbl_cart WHERE id_customer = ? AND id_product = ?");
+    $updStmt = mysqli_prepare($conn, "UPDATE tbl_cart SET quantity = ? WHERE id_customer = ? AND id_product = ?");
+
+    while ($res && ($row = mysqli_fetch_assoc($res))) {
+        $pid = (int)$row['id'];
+        $stock = (int)$row['stock'];
+        $rawQty = (int)$row['quantity'];
+        if ($stock <= 0 || $rawQty <= 0) {
+            if ($delStmt) {
+                mysqli_stmt_bind_param($delStmt, 'ii', $customerId, $pid);
+                mysqli_stmt_execute($delStmt);
+            }
+            continue;
+        }
+
+        $qty = min($stock, $rawQty);
+        if ($qty !== $rawQty && $updStmt) {
+            mysqli_stmt_bind_param($updStmt, 'iii', $qty, $customerId, $pid);
+            mysqli_stmt_execute($updStmt);
+        }
+
+        $sub = (float)$row['price'] * $qty;
+        $grandTotal += $sub;
+        $totalCount += $qty;
+        $row['cart_qty'] = $qty;
+        $row['subtotal'] = $sub;
+        $items[] = $row;
+    }
+
+    if ($delStmt) {
+        mysqli_stmt_close($delStmt);
+    }
+    if ($updStmt) {
+        mysqli_stmt_close($updStmt);
+    }
+    mysqli_stmt_close($stmt);
+
+    return ['items' => $items, 'grandTotal' => $grandTotal, 'totalCount' => $totalCount];
+}
+
+function add_to_customer_cart($conn, $customerId, $productId, $qty = 1)
+{
+    $customerId = (int)$customerId;
+    $productId = (int)$productId;
+    $qty = max(1, (int)$qty);
+    if ($customerId <= 0 || $productId <= 0 || !($conn instanceof mysqli)) {
+        return ['ok' => false];
+    }
+
+    ensure_cart_table($conn);
+    $pStmt = mysqli_prepare($conn, "SELECT id, name, stock FROM tbl_product WHERE id = ? LIMIT 1");
+    if (!$pStmt) {
+        return ['ok' => false];
+    }
+    mysqli_stmt_bind_param($pStmt, 'i', $productId);
+    mysqli_stmt_execute($pStmt);
+    $prod = mysqli_fetch_assoc(mysqli_stmt_get_result($pStmt));
+    mysqli_stmt_close($pStmt);
+
+    if (!$prod || (int)$prod['stock'] <= 0) {
+        return ['ok' => false];
+    }
+
+    $currentQty = 0;
+    $cStmt = mysqli_prepare($conn, "SELECT quantity FROM tbl_cart WHERE id_customer = ? AND id_product = ? LIMIT 1");
+    if ($cStmt) {
+        mysqli_stmt_bind_param($cStmt, 'ii', $customerId, $productId);
+        mysqli_stmt_execute($cStmt);
+        $cRow = mysqli_fetch_assoc(mysqli_stmt_get_result($cStmt));
+        mysqli_stmt_close($cStmt);
+        $currentQty = (int)($cRow['quantity'] ?? 0);
+    }
+
+    $newQty = min((int)$prod['stock'], $currentQty + $qty);
+    $uStmt = mysqli_prepare(
+        $conn,
+        "INSERT INTO tbl_cart (id_customer, id_product, quantity)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)"
+    );
+    if (!$uStmt) {
+        return ['ok' => false];
+    }
+    mysqli_stmt_bind_param($uStmt, 'iii', $customerId, $productId, $newQty);
+    $execOk = mysqli_stmt_execute($uStmt);
+    mysqli_stmt_close($uStmt);
+
+    if (!$execOk) {
+        return ['ok' => false];
+    }
+    return ['ok' => true, 'name' => $prod['name'], 'quantity' => $newQty];
+}
+
+function set_customer_cart_quantities($conn, $customerId, array $qtyMap)
+{
+    $customerId = (int)$customerId;
+    if ($customerId <= 0 || !($conn instanceof mysqli)) {
+        return;
+    }
+
+    ensure_cart_table($conn);
+    $postedIds = array_values(array_unique(array_filter(array_map('intval', array_keys($qtyMap)), static function ($v) {
+        return $v > 0;
+    })));
+
+    $stockMap = [];
+    if (!empty($postedIds)) {
+        $idList = implode(',', $postedIds);
+        $sRes = mysqli_query($conn, "SELECT id, stock FROM tbl_product WHERE id IN ($idList)");
+        if ($sRes) {
+            while ($sRow = mysqli_fetch_assoc($sRes)) {
+                $stockMap[(int)$sRow['id']] = (int)$sRow['stock'];
+            }
+        }
+    }
+
+    $delStmt = mysqli_prepare($conn, "DELETE FROM tbl_cart WHERE id_customer = ? AND id_product = ?");
+    $upsertStmt = mysqli_prepare(
+        $conn,
+        "INSERT INTO tbl_cart (id_customer, id_product, quantity)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)"
+    );
+
+    foreach ($qtyMap as $pid => $q) {
+        $pid = (int)$pid;
+        $q = (int)$q;
+        if ($pid <= 0) {
+            continue;
+        }
+        if ($q <= 0 || !isset($stockMap[$pid]) || $stockMap[$pid] <= 0) {
+            if ($delStmt) {
+                mysqli_stmt_bind_param($delStmt, 'ii', $customerId, $pid);
+                mysqli_stmt_execute($delStmt);
+            }
+        } elseif ($upsertStmt) {
+            $clamped = min($stockMap[$pid], $q);
+            mysqli_stmt_bind_param($upsertStmt, 'iii', $customerId, $pid, $clamped);
+            mysqli_stmt_execute($upsertStmt);
+        }
+    }
+
+    if ($delStmt) {
+        mysqli_stmt_close($delStmt);
+    }
+    if ($upsertStmt) {
+        mysqli_stmt_close($upsertStmt);
+    }
+}
+
+function remove_from_customer_cart($conn, $customerId, $productId = 0, $clearAll = false)
+{
+    $customerId = (int)$customerId;
+    $productId = (int)$productId;
+    if ($customerId <= 0 || !($conn instanceof mysqli)) {
+        return false;
+    }
+
+    ensure_cart_table($conn);
+    if ($clearAll) {
+        $stmt = mysqli_prepare($conn, "DELETE FROM tbl_cart WHERE id_customer = ?");
+        if (!$stmt) {
+            return false;
+        }
+        mysqli_stmt_bind_param($stmt, 'i', $customerId);
+    } elseif ($productId > 0) {
+        $stmt = mysqli_prepare($conn, "DELETE FROM tbl_cart WHERE id_customer = ? AND id_product = ?");
+        if (!$stmt) {
+            return false;
+        }
+        mysqli_stmt_bind_param($stmt, 'ii', $customerId, $productId);
+    } else {
+        return false;
+    }
+
+    $ok = mysqli_stmt_execute($stmt);
+    $affected = mysqli_stmt_affected_rows($stmt);
+    mysqli_stmt_close($stmt);
+    return $ok && $affected > 0;
+}
+
+function clear_customer_cart($conn, $customerId)
+{
+    $customerId = (int)$customerId;
+    if ($customerId <= 0 || !($conn instanceof mysqli)) {
+        return false;
+    }
+
+    ensure_cart_table($conn);
+    $stmt = mysqli_prepare($conn, "DELETE FROM tbl_cart WHERE id_customer = ?");
+    if (!$stmt) {
+        return false;
+    }
+    mysqli_stmt_bind_param($stmt, 'i', $customerId);
+    $ok = mysqli_stmt_execute($stmt);
+    mysqli_stmt_close($stmt);
+    return $ok;
 }
 
 function upload_image($inputName, $targetSubdir = 'sanpham', $prefix = 'img_')

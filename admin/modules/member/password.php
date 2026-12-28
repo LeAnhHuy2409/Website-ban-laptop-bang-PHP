@@ -8,7 +8,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $new = $_POST['new_password'] ?? '';
     $new2 = $_POST['new_password2'] ?? '';
 
-    $stmt = mysqli_prepare($conn, "SELECT password FROM tbl_user WHERE id = ?");
+    $stmt = mysqli_prepare($conn, "SELECT password FROM tbl_admin WHERE id = ?");
     mysqli_stmt_bind_param($stmt, 'i', $aid);
     mysqli_stmt_execute($stmt);
     $cur = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
@@ -20,7 +20,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Mật khẩu mới phải từ 6 ký tự và trùng khớp.';
     } else {
         $hash = hash_password($new);
-        $uStmt = mysqli_prepare($conn, "UPDATE tbl_user SET password = ? WHERE id = ?");
+        $uStmt = mysqli_prepare($conn, "UPDATE tbl_admin SET password = ? WHERE id = ?");
         mysqli_stmt_bind_param($uStmt, 'si', $hash, $aid);
         if (mysqli_stmt_execute($uStmt)) {
             mysqli_stmt_close($uStmt);
@@ -41,15 +41,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <form method="POST">
         <div class="form-group">
             <label>Mật khẩu hiện tại</label>
-            <input type="password" name="old_password" class="form-control" required />
+            <?php echo render_password_input('old_password', 'Nhập mật khẩu hiện tại'); ?>
         </div>
         <div class="form-group">
             <label>Mật khẩu mới (tối thiểu 6 ký tự)</label>
-            <input type="password" name="new_password" class="form-control" required />
+            <?php echo render_password_input('new_password', 'Tối thiểu 6 ký tự'); ?>
         </div>
         <div class="form-group">
             <label>Nhập lại mật khẩu mới</label>
-            <input type="password" name="new_password2" class="form-control" required />
+            <?php echo render_password_input('new_password2', 'Nhập lại mật khẩu mới'); ?>
         </div>
         <button type="submit" class="btn btn-primary">Cập nhật mật khẩu</button>
     </form>

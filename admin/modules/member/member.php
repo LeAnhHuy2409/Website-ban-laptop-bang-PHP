@@ -19,6 +19,15 @@ switch ($a) {
     case 'delete':
         include __DIR__ . '/delete.php';
         break;
+    case 'toggle':
+        include __DIR__ . '/toggle.php';
+        break;
+    case 'groups':
+    case 'group_add':
+    case 'group_edit':
+    case 'group_delete':
+        include __DIR__ . '/groups.php';
+        break;
     case 'password':
         include __DIR__ . '/password.php';
         break;

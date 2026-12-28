@@ -102,6 +102,11 @@ if ($act === 'add' || $act === 'edit') {
                 <input type="text" name="photo" class="form-control" value="<?php echo e($slide['photo']); ?>" />
             </div>
         </div>
+        <?php if (!empty($slide['photo'])): ?>
+            <div style="margin-bottom:14px;">
+                <img src="../<?php echo e($slide['photo']); ?>" alt="" style="max-height:110px;border-radius:6px;border:1px solid #e2e8f0;" />
+            </div>
+        <?php endif; ?>
         <button type="submit" class="btn btn-primary">Lưu Slide</button>
     </form>
 </div>

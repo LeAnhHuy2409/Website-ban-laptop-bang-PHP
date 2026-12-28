@@ -21,9 +21,16 @@ if ($module === 'member' && in_array($act, ['login', 'xl_login', 'logout'], true
 }
 
 chk_login();
+if (!is_admin_session_active($conn)) {
+    clear_admin_auth();
+    header('Location: index.php?mod=member&act=login');
+    exit;
+}
+$_SESSION['admin_portal_visited'] = true;
 
-include __DIR__ . '/modules/header/header.php';
-include __DIR__ . '/modules/left/left.php';
+include __DIR__ . '/layouts/header.php';
+include __DIR__ . '/layouts/sidebar.php';
+include __DIR__ . '/layouts/topbar.php';
 
 echo '<main class="admin-content">';
 render_flash();
@@ -63,6 +70,6 @@ switch ($module) {
 
 echo '</main>';
 
-include __DIR__ . '/modules/footer/footer.php';
+include __DIR__ . '/layouts/footer.php';
 ob_end_flush();
 ?>
